@@ -1,0 +1,191 @@
+let
+    ParseSheet = (Sheet as table, SheetName as text) as table =>
+    let
+        SafeText = (v as any) as text =>
+            if v = null then "" else try Text.Trim(Text.From(v)) otherwise "",
+
+        CustFromCell = if Table.RowCount(Sheet) > 0 then SafeText(Sheet{0}[Column1]) else "",
+        CustName = if CustFromCell <> "" then CustFromCell else SheetName,
+
+        // Number rows BEFORE filtering blanks so HEADER_ROW remains exact
+        AddRow = Table.AddIndexColumn(Sheet, "_RowNum", 1, 1),
+
+        // Drop completely blank rows early for fast refresh across 15+ sheets
+        NonBlank = Table.SelectRows(AddRow, each
+            [_RowNum] > 1 and (
+                SafeText([Column1]) <> "" or SafeText([Column2]) <> "" or SafeText([Column3]) <> ""
+                or SafeText([Column4]) <> "" or SafeText([Column5]) <> "" or SafeText([Column6]) <> ""
+                or SafeText([Column7]) <> "" or SafeText([Column8]) <> "" or SafeText([Column9]) <> ""
+                or SafeText([Column10]) <> ""
+            )
+        ),
+
+        AddTag = Table.AddColumn(NonBlank, "_Tag", each Text.Upper(SafeText([Column1])), type text),
+        AddRightTag = Table.AddColumn(AddTag, "_RightTag", each Text.Upper(SafeText([Column6])), type text),
+
+        AddCust = Table.AddColumn(AddRightTag, "CUSTOMER", each CustName, type text),
+        AddSheet = Table.AddColumn(AddCust, "SHEET_NAME", each SheetName, type text),
+        AddHeaderRow = Table.AddColumn(AddSheet, "HEADER_ROW", each
+            if [_Tag] = "PROJECT CODE" then [_RowNum] else null,
+            Int64.Type
+        ),
+        AddProjCode = Table.AddColumn(AddHeaderRow, "PROJ CODE", each
+            if [_Tag] = "PROJECT CODE" then SafeText([Column2]) else null,
+            type text
+        ),
+        AddEngType = Table.AddColumn(AddProjCode, "ENG TYPE", each
+            if [_Tag] = "PROJECT CODE" then SafeText([Column4]) else null,
+            type text
+        ),
+        AddRodFR = Table.AddColumn(AddEngType, "_RodFR", each
+            if [_Tag] = "PROJECT CODE" then [Column6] else null
+        ),
+        AddRodRR = Table.AddColumn(AddRodFR, "_RodRR", each
+            if [_Tag] = "PROJECT CODE" then [Column8] else null
+        ),
+        AddPV = Table.AddColumn(AddRodRR, "PV ASSY", each
+            if [_Tag] = "PROJECT CODE" then SafeText([Column10]) else null,
+            type text
+        ),
+
+        AddProjName = Table.AddColumn(AddPV, "PROJ NAME", each
+            if [_Tag] = "PROJECT NAME" then SafeText([Column2]) else null,
+            type text
+        ),
+        AddApplication = Table.AddColumn(AddProjName, "APPLICATION", each
+            if [_Tag] = "PROJECT NAME" then SafeText([Column4]) else null,
+            type text
+        ),
+        AddPtFR = Table.AddColumn(AddApplication, "_PtFR", each
+            if [_Tag] = "PROJECT NAME" then [Column6] else null
+        ),
+        AddPtRR = Table.AddColumn(AddPtFR, "_PtRR", each
+            if [_Tag] = "PROJECT NAME" then [Column8] else null
+        ),
+        AddCV = Table.AddColumn(AddPtRR, "CV ASSY", each
+            if [_Tag] = "PROJECT NAME" then SafeText([Column10]) else null,
+            type text
+        ),
+
+        AddECM = Table.AddColumn(AddCV, "ECM", each
+            if [_Tag] = "ECM" then SafeText([Column2]) else null,
+            type text
+        ),
+        AddRequestor = Table.AddColumn(AddECM, "REQUESTOR", each
+            if [_Tag] = "ECM" then (let r = SafeText([Column4]) in if r = "" then "Unassigned" else r) else null,
+            type text
+        ),
+        AddRtFR = Table.AddColumn(AddRequestor, "_RtFR", each
+            if [_Tag] = "ECM" then [Column6] else null
+        ),
+        AddRtRR = Table.AddColumn(AddRtFR, "_RtRR", each
+            if [_Tag] = "ECM" then [Column8] else null
+        ),
+        AddRebound = Table.AddColumn(AddRtRR, "REBOUND SYSTEM", each
+            if [_Tag] = "ECM" then SafeText([Column10]) else null,
+            type text
+        ),
+
+        Filled = Table.FillDown(AddRebound, {
+            "HEADER_ROW", "PROJ CODE", "ENG TYPE", "_RodFR", "_RodRR", "PV ASSY",
+            "PROJ NAME", "APPLICATION", "_PtFR", "_PtRR", "CV ASSY",
+            "ECM", "REQUESTOR", "_RtFR", "_RtRR", "REBOUND SYSTEM"
+        }),
+
+        DataOnly = Table.SelectRows(Filled, each
+            [_Tag] <> "PROJECT CODE"
+            and [_Tag] <> "PROJECT NAME"
+            and [_Tag] <> "ECM"
+            and [_Tag] <> "FRONT"
+            and [_Tag] <> "PART NO."
+            and [_Tag] <> "PART NO"
+            and [_RightTag] <> "REAR"
+            and [_RightTag] <> "PART NO."
+            and [_RightTag] <> "PART NO"
+            and not (
+                [_Tag] = Text.Upper(CustName)
+                and SafeText([Column2]) = "" and SafeText([Column3]) = "" and SafeText([Column4]) = "" and SafeText([Column5]) = ""
+                and SafeText([Column6]) = "" and SafeText([Column7]) = "" and SafeText([Column8]) = "" and SafeText([Column9]) = "" and SafeText([Column10]) = ""
+            )
+        ),
+
+        FrontRaw = Table.SelectColumns(DataOnly, {
+            "CUSTOMER", "SHEET_NAME", "PROJ CODE", "PROJ NAME", "ECM",
+            "ENG TYPE", "APPLICATION", "REQUESTOR", "PV ASSY", "CV ASSY", "REBOUND SYSTEM",
+            "_RodFR", "_PtFR", "_RtFR", "HEADER_ROW",
+            "Column1", "Column2", "Column3", "Column4", "Column5"
+        }),
+        FrontClean = Table.SelectRows(FrontRaw, each
+            SafeText([Column1]) <> "" or SafeText([Column2]) <> "" or SafeText([Column3]) <> ""
+            or SafeText([Column4]) <> "" or SafeText([Column5]) <> ""
+        ),
+        FrontPos = Table.AddColumn(FrontClean, "POSITION", each "FRONT", type text),
+        FrontRenamed = Table.RenameColumns(FrontPos, {
+            {"_RodFR", "ROD"},
+            {"_PtFR", "PT (BORE)"},
+            {"_RtFR", "RT"},
+            {"Column1", "PART NO"},
+            {"Column2", "D.NO"},
+            {"Column3", "DESCRIPTION"},
+            {"Column4", "REF PART NO"},
+            {"Column5", "REMARKS"}
+        }),
+
+        RearRaw = Table.SelectColumns(DataOnly, {
+            "CUSTOMER", "SHEET_NAME", "PROJ CODE", "PROJ NAME", "ECM",
+            "ENG TYPE", "APPLICATION", "REQUESTOR", "PV ASSY", "CV ASSY", "REBOUND SYSTEM",
+            "_RodRR", "_PtRR", "_RtRR", "HEADER_ROW",
+            "Column6", "Column7", "Column8", "Column9", "Column10"
+        }),
+        RearClean = Table.SelectRows(RearRaw, each
+            SafeText([Column6]) <> "" or SafeText([Column7]) <> "" or SafeText([Column8]) <> ""
+            or SafeText([Column9]) <> "" or SafeText([Column10]) <> ""
+        ),
+        RearPos = Table.AddColumn(RearClean, "POSITION", each "REAR", type text),
+        RearRenamed = Table.RenameColumns(RearPos, {
+            {"_RodRR", "ROD"},
+            {"_PtRR", "PT (BORE)"},
+            {"_RtRR", "RT"},
+            {"Column6", "PART NO"},
+            {"Column7", "D.NO"},
+            {"Column8", "DESCRIPTION"},
+            {"Column9", "REF PART NO"},
+            {"Column10", "REMARKS"}
+        }),
+
+        Combined = Table.Combine({FrontRenamed, RearRenamed}),
+        Result = Table.SelectColumns(Combined, {
+            "CUSTOMER", "PROJ CODE", "PROJ NAME", "ECM",
+            "ENG TYPE", "APPLICATION", "REQUESTOR", "PV ASSY", "CV ASSY", "REBOUND SYSTEM",
+            "POSITION", "ROD", "PT (BORE)", "RT",
+            "PART NO", "D.NO", "DESCRIPTION", "REF PART NO", "REMARKS",
+            "SHEET_NAME", "HEADER_ROW"
+        })
+    in
+        Result,
+
+    AllNamed = Excel.CurrentWorkbook(),
+    CustomerRanges = Table.SelectRows(AllNamed, each Text.EndsWith([Name], "!BOM_DATA") and [Name] <> "TEMPLATE!BOM_DATA"),
+    WithSheetName = Table.AddColumn(CustomerRanges, "_SheetName", each
+        let
+            raw = Text.BeforeDelimiter([Name], "!BOM_DATA"),
+            unq = if Text.StartsWith(raw, "'") and Text.EndsWith(raw, "'")
+                  then Text.Range(raw, 1, Text.Length(raw) - 2)
+                  else raw
+        in
+            Text.Replace(unq, "''", "'"),
+        type text
+    ),
+    ParsedEach = Table.AddColumn(WithSheetName, "_Parsed", each ParseSheet([Content], [_SheetName])),
+    NonEmpty = Table.SelectRows(ParsedEach, each Table.RowCount([_Parsed]) > 0),
+    Final = if Table.RowCount(NonEmpty) = 0
+            then #table({
+                "CUSTOMER", "PROJ CODE", "PROJ NAME", "ECM",
+                "ENG TYPE", "APPLICATION", "REQUESTOR", "PV ASSY", "CV ASSY", "REBOUND SYSTEM",
+                "POSITION", "ROD", "PT (BORE)", "RT",
+                "PART NO", "D.NO", "DESCRIPTION", "REF PART NO", "REMARKS",
+                "SHEET_NAME", "HEADER_ROW"
+            }, {})
+            else Table.Combine(NonEmpty[_Parsed])
+in
+    Final

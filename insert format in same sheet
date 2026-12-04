@@ -1,0 +1,77 @@
+/**
+ * Office Script 2: Insert a New Project Template in the Current Customer Sheet
+ * - Skips any stray unbordered blank rows below the last project (e.g. if cleared with Delete key)
+ * - Copies formatting, merged cells, Data Validation, and Next / Prev / Dashboard formulas
+ * - Expands BOM_DATA automatically if the sheet grows past 7,500 rows
+ */
+function main(workbook: ExcelScript.Workbook) {
+  const templateSheet = workbook.getWorksheet("TEMPLATE");
+  if (!templateSheet) {
+    throw new Error("Master sheet 'TEMPLATE' was not found.");
+  }
+
+  const activeSheet = workbook.getActiveWorksheet();
+  const sheetName = activeSheet.getName();
+
+  if (sheetName === "DASHBOARD" || sheetName === "RawBom" || sheetName === "TEMPLATE") {
+    throw new Error(`Switch to a Customer sheet before running this script (currently on '${sheetName}').`);
+  }
+
+  const templateBlock = templateSheet.getRange("A2:M51"); // 5 header rows + 45 part rows = 50 rows
+  const blockRows = 50;
+
+  // Find true last used row, ignoring stray unbordered empty rows below the last project
+  const used = activeSheet.getUsedRange();
+  let trueLastRow = 1;
+
+  if (used) {
+    const scanMax = Math.min(used.getRowIndex() + used.getRowCount(), 20000);
+    const vals = activeSheet.getRange(`A1:M${scanMax}`).getValues();
+
+    for (let r = scanMax; r >= 2; r--) {
+      const rowArr = vals[r - 1];
+      const hasValue = rowArr.some(v => v !== "" && v !== null);
+      if (hasValue) {
+        trueLastRow = r;
+        break;
+      }
+      const bottomBorder = activeSheet
+        .getRange(`A${r}`)
+        .getFormat()
+        .getRangeBorder(ExcelScript.BorderIndex.edgeBottom)
+        .getStyle();
+      if (bottomBorder !== ExcelScript.BorderLineStyle.none) {
+        trueLastRow = r;
+        break;
+      }
+    }
+  }
+
+  const pasteRow = trueLastRow < 2 ? 2 : trueLastRow + 2;
+
+  // Copy full template block (values, formulas, formatting, merges, data validation)
+  const destCell = activeSheet.getRange(`A${pasteRow}`);
+  destCell.copyFrom(templateBlock, ExcelScript.RangeCopyType.all, false, false);
+
+  // Expand sheet-scoped BOM_DATA named range if needed
+  const neededMaxRow = pasteRow + blockRows + 500;
+  const bomNamed = activeSheet.getNamedItem("BOM_DATA");
+  if (bomNamed) {
+    try {
+      const curEndRow = bomNamed.getRange().getRowIndex() + bomNamed.getRange().getRowCount();
+      if (neededMaxRow > curEndRow) {
+        bomNamed.delete();
+        activeSheet.addNamedItem("BOM_DATA", activeSheet.getRange(`A1:J${neededMaxRow}`), "Customer BOM range");
+      }
+    } catch {
+      bomNamed.delete();
+      activeSheet.addNamedItem("BOM_DATA", activeSheet.getRange(`A1:J${Math.max(7500, neededMaxRow)}`), "Customer BOM range");
+    }
+  } else {
+    activeSheet.addNamedItem("BOM_DATA", activeSheet.getRange(`A1:J${Math.max(7500, neededMaxRow)}`), "Customer BOM range");
+  }
+
+  // Jump straight to the new PROJECT CODE input cell
+  activeSheet.getRange(`B${pasteRow}`).select();
+  console.log(`Inserted project template at row ${pasteRow}. After entering parts, run Data -> Refresh All (Ctrl+Alt+F5).`);
+}

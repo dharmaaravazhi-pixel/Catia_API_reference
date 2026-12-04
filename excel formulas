@@ -1,0 +1,4 @@
+from dashboard =IF(OR(Z2="",AA2=""),"",IF(AA3<>"",HYPERLINK("#'"&Z2&"'!A"&AA2&":J"&(AA2+2),COUNTA(AA2:AA200)&" projects match - Go to 1st ->"),HYPERLINK("#'"&Z2&"'!A"&AA2&":J"&(AA2+2),"Go to "&Z2&" Header ->")))
+down=IFERROR(HYPERLINK("#A"&(ROW()+MATCH("PROJECT CODE",INDEX(A:A,ROW()+1):INDEX(A:A,7500),0)),"Next ->"),"")
+up=IFERROR(HYPERLINK("#A"&LOOKUP(2,1/(INDEX(A:A,MAX(1,ROW()-300)):INDEX(A:A,ROW()-1)="PROJECT CODE"),ROW(INDEX(A:A,MAX(1,ROW()-300)):INDEX(A:A,ROW()-1))),"Prev ^"),HYPERLINK("#A1","Top ^"))
+to dashboard=HYPERLINK("#'DASHBOARD'!A1","Dashboard ->")

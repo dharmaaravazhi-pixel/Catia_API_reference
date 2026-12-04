@@ -1,0 +1,52 @@
+/**
+ * Office Script 1: Insert a New Customer Sheet with 1 Preloaded Project Template
+ * Usage: Run from Excel's Automate tab. Optionally enter customerName (or leave blank to auto-name Customer N).
+ */
+function main(workbook: ExcelScript.Workbook, customerName: string = "") {
+  const templateSheet = workbook.getWorksheet("TEMPLATE");
+  if (!templateSheet) {
+    throw new Error("Master sheet 'TEMPLATE' was not found.");
+  }
+
+  // Determine & validate target sheet name
+  let targetName = customerName.trim();
+  if (targetName === "") {
+    let idx = 1;
+    while (workbook.getWorksheet(`Customer ${idx}`)) {
+      idx++;
+    }
+    targetName = `Customer ${idx}`;
+  }
+
+  if (targetName.length > 31) {
+    throw new Error(`Sheet name '${targetName}' is ${targetName.length} characters (Excel max is 31).`);
+  }
+  if (/[\\\/\?\*\[\]:]/.test(targetName)) {
+    throw new Error("Sheet name cannot contain \\ / ? * [ ] :");
+  }
+  if (workbook.getWorksheet(targetName)) {
+    throw new Error(`Sheet '${targetName}' already exists.`);
+  }
+
+  // Copy TEMPLATE right before RawBom (at the end of customer tabs)
+  const rawBomSheet = workbook.getWorksheet("RawBom");
+  const newSheet = rawBomSheet
+    ? templateSheet.copy(ExcelScript.WorksheetPositionType.before, rawBomSheet)
+    : templateSheet.copy(ExcelScript.WorksheetPositionType.end);
+
+  newSheet.setName(targetName);
+  newSheet.setVisibility(ExcelScript.SheetVisibility.visible);
+
+  // Ensure sheet-scoped BOM_DATA named range exists for Power Query
+  if (!newSheet.getNamedItem("BOM_DATA")) {
+    newSheet.addNamedItem("BOM_DATA", newSheet.getRange("A1:J7500"), "Customer BOM range");
+  }
+
+  // Freeze top customer banner row, recalculate A1 tab-name formula, and select PROJECT CODE
+  newSheet.getFreezePanes().freezeRows(1);
+  workbook.getApplication().calculate(ExcelScript.CalculationType.recalculate);
+  newSheet.activate();
+  newSheet.getRange("B2").select();
+
+  console.log(`Created customer sheet '${targetName}' with 1 preloaded template.`);
+}

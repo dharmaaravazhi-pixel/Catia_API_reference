@@ -1,0 +1,67 @@
+/**
+ * Office Script 3: Export Single Selected Project (VBA-free)
+ * - Reads Z2 (SHEET_NAME) & AA2 (HEADER_ROW) from DASHBOARD
+ * - Copies ONLY that 1 project's A:J block (trimming empty trailing rows) into a clean EXPORT sheet
+ * - Converts A1 customer banner to plain text so it stays accurate when moved to a new workbook
+ */
+function main(workbook: ExcelScript.Workbook) {
+  const dash = workbook.getWorksheet("DASHBOARD");
+  if (!dash) throw new Error("DASHBOARD sheet not found.");
+
+  const sheetName = String(dash.getRange("Z2").getValue() ?? "").trim();
+  const hdrRowVal = dash.getRange("AA2").getValue();
+  const extraMatch = String(dash.getRange("AA3").getValue() ?? "").trim();
+
+  if (sheetName === "" || typeof hdrRowVal !== "number" || extraMatch !== "") {
+    throw new Error("Please select exactly ONE project in the Slicers before exporting.");
+  }
+
+  const srcSheet = workbook.getWorksheet(sheetName);
+  if (!srcSheet) throw new Error(`Source sheet '${sheetName}' not found.`);
+
+  const hdrRow = hdrRowVal;
+  const custName = String(srcSheet.getRange("A1").getValue() ?? sheetName).trim();
+
+  // Scan from first part row (hdrRow + 5) to find the last non-empty row inside this project
+  const scanStart = hdrRow + 5;
+  const maxScan = 200;
+  const vals = srcSheet.getRange(`A${scanStart}:J${scanStart + maxScan - 1}`).getValues();
+
+  let lastDataRow = hdrRow + 4; // At least the PART NO. header row
+  for (let i = 0; i < vals.length; i++) {
+    const colA = String(vals[i][0] ?? "").trim().toUpperCase();
+    if (colA === "PROJECT CODE") break; // Reached next project block
+
+    const hasData = vals[i].some(v => v !== "" && v !== null);
+    if (hasData) {
+      lastDataRow = scanStart + i;
+    }
+  }
+
+  // Recreate clean EXPORT sheet
+  const existing = workbook.getWorksheet("EXPORT");
+  if (existing) existing.delete();
+  const out = workbook.addWorksheet("EXPORT");
+
+  // Copy Customer Banner (A1:J1) and freeze its value as plain text
+  out.getRange("A1").copyFrom(srcSheet.getRange("A1:J1"), ExcelScript.RangeCopyType.all, false, false);
+  out.getRange("A1").setValue(custName);
+
+  // Copy ONLY this project's A:J block (up to its last filled part row)
+  const srcBlock = srcSheet.getRange(`A${hdrRow}:J${lastDataRow}`);
+  out.getRange("A2").copyFrom(srcBlock, ExcelScript.RangeCopyType.all, false, false);
+
+  // Remove dropdown validation from the shareable copy
+  const totalOutRows = lastDataRow - hdrRow + 2;
+  out.getRange(`A2:J${totalOutRows}`).getDataValidation().clear();
+
+  // Match column widths A:J
+  for (let c = 0; c < 10; c++) {
+    const w = srcSheet.getRangeByIndexes(0, c, 1, 1).getFormat().getColumnWidth();
+    if (w) out.getRangeByIndexes(0, c, 1, 1).getFormat().setColumnWidth(w);
+  }
+
+  out.activate();
+  out.getRange("A1").select();
+  console.log(`Exported '${custName}' (${String(srcSheet.getRange(`B${hdrRow}`).getValue() ?? "")}) to EXPORT sheet.`);
+}
